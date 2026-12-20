@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -50,6 +51,42 @@ std::filesystem::path GetExecutableDir() {
 std::filesystem::path GetConfigPath() {
   return GetExecutableDir() / "deadblock.toml";
 }
+
+void AppendNetplayLog(const std::string &line) {
+  std::ofstream f(GetExecutableDir() / "netplay_debug.log", std::ios::app);
+  if (f) {
+    f << line << "\n";
+  }
+}
+
+#if REX_PLATFORM_WIN32
+LONG WINAPI DeadBlockCrashHandler(EXCEPTION_POINTERS *ep) {
+  std::ofstream f(GetExecutableDir() / "netplay_debug.log", std::ios::app);
+  if (f && ep && ep->ExceptionRecord) {
+    HMODULE mod = nullptr;
+    char mod_name[MAX_PATH] = "unknown";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(
+                               ep->ExceptionRecord->ExceptionAddress),
+                           &mod)) {
+      GetModuleFileNameA(mod, mod_name, MAX_PATH);
+    }
+    const uintptr_t addr =
+        reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress);
+    const uintptr_t base = reinterpret_cast<uintptr_t>(mod);
+    char buf[512];
+    std::snprintf(buf, sizeof(buf),
+                  "CRASH: code=0x%08lX addr=0x%llX module=%s offset=0x%llX",
+                  ep->ExceptionRecord->ExceptionCode,
+                  static_cast<unsigned long long>(addr), mod_name,
+                  static_cast<unsigned long long>(addr - base));
+    f << buf << "\n";
+    f.flush();
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
 
 std::filesystem::path GetAssetsDir() { return GetExecutableDir() / "assets"; }
 
@@ -611,15 +648,11 @@ private:
       ImGui::RegisterUserTexture(stream_tex_);
     } else if (stream_tex_->Status == ImTextureStatus_OK) {
       std::memcpy(stream_tex_->Pixels, frame.rgba.data(), byte_count);
-      const ImTextureRect rect{0, 0, static_cast<unsigned short>(frame.width),
-                               static_cast<unsigned short>(frame.height)};
-      stream_tex_->UpdateRect = rect;
-      stream_tex_->Updates.clear();
-      stream_tex_->Updates.push_back(rect);
+      stream_tex_->UpdateRect =
+          ImTextureRect{0, 0, static_cast<unsigned short>(frame.width),
+                        static_cast<unsigned short>(frame.height)};
       stream_tex_->SetStatus(ImTextureStatus_WantUpdates);
     } else if (stream_tex_->Status == ImTextureStatus_WantCreate) {
-      // Backend hasn't uploaded the initial texture yet; just refresh pixels in
-      // place.
       std::memcpy(stream_tex_->Pixels, frame.rgba.data(), byte_count);
     }
   }
@@ -1138,6 +1171,10 @@ public:
                              ImGuiInputTextFlags_CharsUppercase);
             ImGui::SameLine();
             if (ImGui::Button("Join Room", ImVec2(130.0f, 0.0f))) {
+              AppendNetplayLog(std::string("UI: Join Room clicked host=") +
+                               server_host_ + " port=" +
+                               std::to_string(server_port_) + " code=" +
+                               join_code_);
               net.JoinRoom(server_host_, static_cast<uint16_t>(server_port_),
                            join_code_, player_name_);
             }
@@ -1155,6 +1192,8 @@ public:
                             static_cast<unsigned>(rm.players));
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Join")) {
+                  AppendNetplayLog(std::string("UI: Public Room Join clicked code=") +
+                                   rm.code);
                   net.JoinRoom(server_host_,
                                static_cast<uint16_t>(server_port_), rm.code,
                                player_name_);
@@ -1527,6 +1566,9 @@ protected:
 };
 
 static int DeadblockMain(DeadblockApp &app, const rex::CLIArgList &args) {
+#if REX_PLATFORM_WIN32
+  SetUnhandledExceptionFilter(DeadBlockCrashHandler);
+#endif
   std::vector<std::string> all(args.GetAll().begin(), args.GetAll().end());
   const auto exe_dir = GetExecutableDir();
 
