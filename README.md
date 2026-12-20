@@ -1,6 +1,6 @@
 # Dead Block Recompiled
 
-**Created by [bummer](https://github.com/digimons6321-cloud)**
+**Created by [DevBummer](https://github.com/DevBummer)**
 
 A native Windows x64 PC port of **Dead Block** (Xbox 360 / XBLA, Title ID `58410B48`), created via static recompilation with **ReXGlue SDK v0.15.0** — running natively on Windows with **no emulator required**.
 
@@ -53,7 +53,7 @@ A native Windows x64 PC port of **Dead Block** (Xbox 360 / XBLA, Title ID `58410
 4. Click **Play**.
 
 ### Option 2: Standalone (Without Recomp Launcher)
-1. Download and extract `DeadBlockRecomp-windows-x64.zip` from [Releases](https://github.com/digimons6321-cloud/DeadBlockRecomp/releases).
+1. Download and extract `DeadBlockRecomp-windows-x64.zip` from [Releases](https://github.com/DevBummer/DeadBlockRecomp/releases).
 2. Run `deadblock.exe` — the **Dead Block PC — First-Time Setup** launcher will appear.
 3. Select your Xbox 360 XBLA file (or extracted folder) and optional DLC package, then click **Launch Dead Block PC**.
 
@@ -66,6 +66,6 @@ A native Windows x64 PC port of **Dead Block** (Xbox 360 / XBLA, Title ID `58410
 ---
 
 ## Credits
-- **Project Author & Maintainer:** [bummer](https://github.com/digimons6321-cloud)
+- **Project Author & Maintainer:** [DevBummer](https://github.com/DevBummer)
 - **Recompilation Toolkit & Runtime:** [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (BSD-3-Clause)
 - **Original Game:** *Dead Block* © Candygun Games / Digital Reality
