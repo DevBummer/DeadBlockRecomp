@@ -1,0 +1,185 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Dead Block Recompiled",
+  "repo": "digimons6321-cloud/DeadBlockRecomp",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your Xbox 360 copy of Dead Block (Title ID 58410B48): the XBLA STFS package file (from 58410B48/000D0000) or an extracted folder containing default.xex.",
+      "help": "No game files are included. Supply your own legally dumped Xbox 360 XBLA copy of Dead Block (Title ID 58410B48).",
+      "formats": [
+        { "type": "file" },
+        { "type": "folder" }
+      ],
+      "check": {
+        "ids": ["58410B48"]
+      }
+    },
+    {
+      "id": "dlc1",
+      "role": "dlc",
+      "optional": true,
+      "label": "More Dead to Block Map Pack DLC (optional Xbox 360 STFS package from 58410B48/00000002).",
+      "help": "Optional add-on pack. Automatically installed and mounted on launch if provided.",
+      "formats": [
+        { "type": "file" }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["deadblock.exe"],
+    "args": [
+      "--prepare-game={input:game}",
+      "--prepare-dlc={input:dlc1}"
+    ],
+    "done": [
+      "{install}/assets/default.xex"
+    ],
+    "label": "Extracting Dead Block Xbox 360 game files"
+  },
+  "start": {
+    "program": ["deadblock.exe"],
+    "args": [
+      "--game_data_root={install}/assets",
+      "--user_data_root={install}/userdata"
+    ]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [
+        { "path": "{install}/deadblock.toml" }
+      ],
+      "always": {
+        "kernel.license_mask": 4294967295
+      },
+      "new": {
+        "gpu.vsync": false,
+        "gpu.frame_limit": 60.0,
+        "gpu.vblank_rate": 120.0,
+        "gpu.resolution_scale_x": 1,
+        "gpu.resolution_scale_y": 1,
+        "gpu.anisotropic_override": 5,
+        "ui.fullscreen": true,
+        "ui.fullscreen_exclusive": false,
+        "ui.aspect_ratio": "stretch",
+        "apu.gain": 1.0,
+        "apu.mute": false
+      }
+    }
+  ],
+  "settings": [
+    {
+      "id": "fps_limit",
+      "label": "Target frame rate",
+      "group": "Graphics",
+      "help": "Native 60 FPS is recommended. Press F1 in-game for the full PC Settings menu, or F2 for the FPS HUD.",
+      "choices": [
+        { "label": "30 FPS", "set": { "gpu.frame_limit": 30.0 } },
+        { "label": "60 FPS (Native)", "set": { "gpu.frame_limit": 60.0 } },
+        { "label": "120 FPS", "set": { "gpu.frame_limit": 120.0 } },
+        { "label": "144 FPS", "set": { "gpu.frame_limit": 144.0 } },
+        { "label": "Unlimited", "set": { "gpu.frame_limit": 0.0 } }
+      ],
+      "defaults": { "gpu.frame_limit": 60.0 }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Graphics",
+      "help": "Keep Off for lowest latency, or On with 120 Hz guest VBlank for tear-free 60 FPS.",
+      "choices": [
+        { "label": "Off", "set": { "gpu.vsync": false } },
+        { "label": "On", "set": { "gpu.vsync": true, "gpu.vblank_rate": 120.0 } }
+      ],
+      "defaults": { "gpu.vsync": false }
+    },
+    {
+      "id": "res_scale",
+      "label": "Internal resolution",
+      "group": "Graphics",
+      "help": "Renders the 3D scene at a multiple of the Xbox 360's native 720p resolution.",
+      "choices": [
+        { "label": "1x (720p Native)", "set": { "gpu.resolution_scale_x": 1, "gpu.resolution_scale_y": 1 } },
+        { "label": "2x (1440p)", "set": { "gpu.resolution_scale_x": 2, "gpu.resolution_scale_y": 2 } },
+        { "label": "3x (4K / 2160p)", "set": { "gpu.resolution_scale_x": 3, "gpu.resolution_scale_y": 3 } }
+      ],
+      "defaults": { "gpu.resolution_scale_x": 1, "gpu.resolution_scale_y": 1 }
+    },
+    {
+      "id": "aniso",
+      "label": "Anisotropic filtering",
+      "group": "Graphics",
+      "help": "Sharpens textures viewed at steep angles.",
+      "choices": [
+        { "label": "Game Default", "set": { "gpu.anisotropic_override": -1 } },
+        { "label": "Off", "set": { "gpu.anisotropic_override": 0 } },
+        { "label": "4x", "set": { "gpu.anisotropic_override": 3 } },
+        { "label": "8x", "set": { "gpu.anisotropic_override": 4 } },
+        { "label": "16x", "set": { "gpu.anisotropic_override": 5 } }
+      ],
+      "defaults": { "gpu.anisotropic_override": 5 }
+    },
+    {
+      "id": "display_mode",
+      "label": "Display mode",
+      "group": "Display",
+      "help": "Choose how the game window fills your monitor.",
+      "choices": [
+        { "label": "Borderless fullscreen", "set": { "ui.fullscreen": true, "ui.fullscreen_exclusive": false } },
+        { "label": "Exclusive fullscreen", "set": { "ui.fullscreen": true, "ui.fullscreen_exclusive": true } },
+        { "label": "Windowed", "set": { "ui.fullscreen": false, "ui.fullscreen_exclusive": false } }
+      ],
+      "defaults": { "ui.fullscreen": true, "ui.fullscreen_exclusive": false }
+    },
+    {
+      "id": "aspect_ratio",
+      "label": "Aspect ratio",
+      "group": "Display",
+      "help": "How the picture fits your window.",
+      "choices": [
+        { "label": "Fill window (stretch)", "set": { "ui.aspect_ratio": "stretch" } },
+        { "label": "16:9", "set": { "ui.aspect_ratio": "16:9" } },
+        { "label": "16:10", "set": { "ui.aspect_ratio": "16:10" } },
+        { "label": "21:9", "set": { "ui.aspect_ratio": "21:9" } },
+        { "label": "4:3", "set": { "ui.aspect_ratio": "4:3" } }
+      ],
+      "defaults": { "ui.aspect_ratio": "stretch" }
+    },
+    {
+      "id": "volume",
+      "label": "Master volume",
+      "group": "Audio",
+      "choices": [
+        { "label": "Muted", "set": { "apu.mute": true } },
+        { "label": "50%", "set": { "apu.mute": false, "apu.gain": 0.5 } },
+        { "label": "100%", "set": { "apu.mute": false, "apu.gain": 1.0 } },
+        { "label": "150%", "set": { "apu.mute": false, "apu.gain": 1.5 } }
+      ],
+      "defaults": { "apu.mute": false, "apu.gain": 1.0 }
+    }
+  ],
+  "saves": [
+    "{install}/userdata",
+    "{install}/deadblock.toml"
+  ],
+  "folders": {
+    "saves": [
+      { "path": "{install}/userdata" }
+    ],
+    "logs": [
+      { "path": "{install}/logs" }
+    ]
+  },
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Saves & User Data",
+      "help": "Opens the folder containing your save files and installed DLC.",
+      "open": "saves"
+    }
+  ]
+}

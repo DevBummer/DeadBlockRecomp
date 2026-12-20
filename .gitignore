@@ -1,0 +1,25 @@
+# Game files & user data (NEVER commit copyrighted game assets)
+assets/
+dlc/
+dlc_extracted/
+userdata/
+*.xex
+*.xxx
+*.upk
+*.tfc
+*.bin
+*.pkg
+
+# Build outputs & local toolchains
+out/
+dist/
+generated/
+sdk/
+llvm/
+tools/
+recomp_test/
+e2e_test/
+*.zip
+*.tar.xz
+*.log
+deadblock.toml
