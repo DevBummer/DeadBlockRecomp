@@ -599,19 +599,27 @@ private:
             static_cast<size_t>(frame.width) * frame.height * 4) {
       return;
     }
+    const size_t byte_count =
+        static_cast<size_t>(frame.width) * frame.height * 4;
     if (!stream_tex_ || stream_tex_->Width != frame.width ||
         stream_tex_->Height != frame.height) {
       DestroyStreamTexture();
       stream_tex_ = IM_NEW(ImTextureData)();
       stream_tex_->Create(ImTextureFormat_RGBA32, frame.width, frame.height);
       stream_tex_->UseColors = true;
-      std::memcpy(stream_tex_->Pixels, frame.rgba.data(),
-                  static_cast<size_t>(frame.width) * frame.height * 4);
+      std::memcpy(stream_tex_->Pixels, frame.rgba.data(), byte_count);
       ImGui::RegisterUserTexture(stream_tex_);
-    } else {
-      std::memcpy(stream_tex_->Pixels, frame.rgba.data(),
-                  static_cast<size_t>(frame.width) * frame.height * 4);
+    } else if (stream_tex_->Status == ImTextureStatus_OK) {
+      std::memcpy(stream_tex_->Pixels, frame.rgba.data(), byte_count);
+      const ImTextureRect rect{0, 0, static_cast<unsigned short>(frame.width),
+                               static_cast<unsigned short>(frame.height)};
+      stream_tex_->UpdateRect = rect;
+      stream_tex_->Updates.clear();
+      stream_tex_->Updates.push_back(rect);
       stream_tex_->SetStatus(ImTextureStatus_WantUpdates);
+    } else if (stream_tex_->Status == ImTextureStatus_WantCreate) {
+      // Backend hasn't uploaded the initial texture yet; just refresh pixels in place.
+      std::memcpy(stream_tex_->Pixels, frame.rgba.data(), byte_count);
     }
   }
 
@@ -1095,199 +1103,204 @@ public:
           }
           ImGui::Spacing();
 
-          ImGui::SetNextItemWidth(220.0f);
-          ImGui::InputText("Server IP / Host", server_host_,
-                           sizeof(server_host_));
-          ImGui::SameLine();
-          ImGui::SetNextItemWidth(90.0f);
-          ImGui::InputInt("Port", &server_port_, 0);
-          if (server_port_ < 1)
-            server_port_ = 1;
-          if (server_port_ > 65535)
-            server_port_ = 65535;
+              ImGui::SetNextItemWidth(220.0f);
+              ImGui::InputText("Server IP / Host", server_host_,
+                               sizeof(server_host_));
+              ImGui::SameLine();
+              ImGui::SetNextItemWidth(90.0f);
+              ImGui::InputInt("Port", &server_port_, 0);
+              if (server_port_ < 1)
+                server_port_ = 1;
+              if (server_port_ > 65535)
+                server_port_ = 65535;
 
-          ImGui::SetNextItemWidth(220.0f);
-          ImGui::InputText("Player Name", player_name_, sizeof(player_name_));
-          ImGui::Spacing();
-          ImGui::Separator();
-          ImGui::Spacing();
-
-          if (role == deadblock::NetplayRole::kOffline) {
-            if (ImGui::Button("Host Online Room", ImVec2(200.0f, 38.0f))) {
-              net.HostRoom(server_host_, static_cast<uint16_t>(server_port_),
-                           player_name_);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Refresh Public Rooms", ImVec2(210.0f, 38.0f))) {
-              net.RefreshRooms(server_host_,
-                               static_cast<uint16_t>(server_port_));
-            }
-
-            ImGui::Spacing();
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::InputText("Room Code", join_code_, sizeof(join_code_),
-                             ImGuiInputTextFlags_CharsUppercase);
-            ImGui::SameLine();
-            if (ImGui::Button("Join Room", ImVec2(130.0f, 0.0f))) {
-              net.JoinRoom(server_host_, static_cast<uint16_t>(server_port_),
-                           join_code_, player_name_);
-            }
-
-            const auto rooms = net.GetPublicRooms();
-            if (!rooms.empty()) {
+              ImGui::SetNextItemWidth(220.0f);
+              ImGui::InputText("Player Name", player_name_,
+                               sizeof(player_name_));
               ImGui::Spacing();
-              ImGui::Text("Active Public Rooms (%zu):", rooms.size());
-              ImGui::BeginChild("RoomList", ImVec2(0.0f, 110.0f), true);
-              for (size_t i = 0; i < rooms.size(); ++i) {
-                const auto &rm = rooms[i];
-                ImGui::PushID(2000 + static_cast<int>(i));
-                ImGui::Text("[%s]  %s  (%u/4 players)", rm.code.c_str(),
-                            rm.host_name.c_str(),
-                            static_cast<unsigned>(rm.players));
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Join")) {
-                  net.JoinRoom(server_host_,
-                               static_cast<uint16_t>(server_port_), rm.code,
+              ImGui::Separator();
+              ImGui::Spacing();
+
+              if (role == deadblock::NetplayRole::kOffline) {
+                if (ImGui::Button("Host Online Room", ImVec2(200.0f, 38.0f))) {
+                  net.HostRoom(server_host_,
+                               static_cast<uint16_t>(server_port_),
                                player_name_);
                 }
-                ImGui::PopID();
-              }
-              ImGui::EndChild();
-            }
-          } else {
-            const std::string code = net.GetRoomCode();
-            if (role == deadblock::NetplayRole::kHost) {
-              ImGui::TextColored(ImVec4(0.4f, 0.95f, 0.5f, 1.0f),
-                                 "HOSTING ROOM:  %s", code.c_str());
-              ImGui::SameLine();
-              if (ImGui::SmallButton("Copy Code")) {
-                ImGui::SetClipboardText(code.c_str());
-                status_msg_ = "Copied room code " + code + " to clipboard!";
-              }
-              ImGui::Spacing();
-              ImGui::Text(
-                  "Connected Players (go to Multiplayer -> Co-Op in-game):");
-              ImGui::BulletText("Player 1: %s (Host)", player_name_);
-              for (int slot = 1; slot <= 3; ++slot) {
-                auto rs = net.GetRemoteSlot(slot);
-                if (rs.connected) {
-                  ImGui::BulletText("Player %d: %s (Virtual Pad Active)",
-                                    slot + 1, rs.name.c_str());
+                ImGui::SameLine();
+                if (ImGui::Button("Refresh Public Rooms",
+                                  ImVec2(210.0f, 38.0f))) {
+                  net.RefreshRooms(server_host_,
+                                   static_cast<uint16_t>(server_port_));
+                }
+
+                ImGui::Spacing();
+                ImGui::SetNextItemWidth(160.0f);
+                ImGui::InputText("Room Code", join_code_, sizeof(join_code_),
+                                 ImGuiInputTextFlags_CharsUppercase);
+                ImGui::SameLine();
+                if (ImGui::Button("Join Room", ImVec2(130.0f, 0.0f))) {
+                  net.JoinRoom(server_host_,
+                               static_cast<uint16_t>(server_port_), join_code_,
+                               player_name_);
+                }
+
+                const auto rooms = net.GetPublicRooms();
+                if (!rooms.empty()) {
+                  ImGui::Spacing();
+                  ImGui::Text("Active Public Rooms (%zu):", rooms.size());
+                  ImGui::BeginChild("RoomList", ImVec2(0.0f, 110.0f), true);
+                  for (size_t i = 0; i < rooms.size(); ++i) {
+                    const auto &rm = rooms[i];
+                    ImGui::PushID(2000 + static_cast<int>(i));
+                    ImGui::Text("[%s]  %s  (%u/4 players)", rm.code.c_str(),
+                                rm.host_name.c_str(),
+                                static_cast<unsigned>(rm.players));
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("Join")) {
+                      net.JoinRoom(server_host_,
+                                   static_cast<uint16_t>(server_port_), rm.code,
+                                   player_name_);
+                    }
+                    ImGui::PopID();
+                  }
+                  ImGui::EndChild();
+                }
+              } else {
+                const std::string code = net.GetRoomCode();
+                if (role == deadblock::NetplayRole::kHost) {
+                  ImGui::TextColored(ImVec4(0.4f, 0.95f, 0.5f, 1.0f),
+                                     "HOSTING ROOM:  %s", code.c_str());
+                  ImGui::SameLine();
+                  if (ImGui::SmallButton("Copy Code")) {
+                    ImGui::SetClipboardText(code.c_str());
+                    status_msg_ = "Copied room code " + code + " to clipboard!";
+                  }
+                  ImGui::Spacing();
+                  ImGui::Text("Connected Players (go to Multiplayer -> Co-Op "
+                              "in-game):");
+                  ImGui::BulletText("Player 1: %s (Host)", player_name_);
+                  for (int slot = 1; slot <= 3; ++slot) {
+                    auto rs = net.GetRemoteSlot(slot);
+                    if (rs.connected) {
+                      ImGui::BulletText("Player %d: %s (Virtual Pad Active)",
+                                        slot + 1, rs.name.c_str());
+                    } else {
+                      ImGui::TextDisabled("  - Player %d: Waiting...",
+                                          slot + 1);
+                    }
+                  }
+                } else if (role == deadblock::NetplayRole::kGuest) {
+                  ImGui::TextColored(
+                      ImVec4(0.4f, 0.85f, 1.0f, 1.0f),
+                      "CONNECTED TO ROOM %s AS PLAYER %u", code.c_str(),
+                      static_cast<unsigned>(net.GetMySlot() + 1));
+                  ImGui::TextWrapped(
+                      "Close this menu (F1) to view the Host's game stream and "
+                      "play with your controller!");
                 } else {
-                  ImGui::TextDisabled("  - Player %d: Waiting...", slot + 1);
+                  ImGui::Text("Connecting...");
+                }
+
+                ImGui::Spacing();
+                if (ImGui::Button("Disconnect", ImVec2(160.0f, 36.0f))) {
+                  net.Disconnect();
                 }
               }
-            } else if (role == deadblock::NetplayRole::kGuest) {
-              ImGui::TextColored(ImVec4(0.4f, 0.85f, 1.0f, 1.0f),
-                                 "CONNECTED TO ROOM %s AS PLAYER %u",
-                                 code.c_str(),
-                                 static_cast<unsigned>(net.GetMySlot() + 1));
-              ImGui::TextWrapped(
-                  "Close this menu (F1) to view the Host's game stream and "
-                  "play with your controller!");
-            } else {
-              ImGui::Text("Connecting...");
-            }
 
-            ImGui::Spacing();
-            if (ImGui::Button("Disconnect", ImVec2(160.0f, 36.0f))) {
-              net.Disconnect();
-            }
+              const std::string net_status = net.GetStatus();
+              if (!net_status.empty()) {
+                ImGui::Spacing();
+                ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Status: %s",
+                                   net_status.c_str());
+              }
+              ImGui::EndTabItem();
           }
 
-          const std::string net_status = net.GetStatus();
-          if (!net_status.empty()) {
-            ImGui::Spacing();
-            ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Status: %s",
-                               net_status.c_str());
-          }
-          ImGui::EndTabItem();
+          ImGui::EndTabBar();
         }
 
-        ImGui::EndTabBar();
-      }
+        // ---- FOOTER ----
+        ImGui::Spacing();
+        ImGui::Separator();
+        const auto pending = reg.GetRestartPending();
+        if (!pending.empty()) {
+          ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f),
+                             "* Restart required for resolution scale changes "
+                             "to take effect.");
+        }
 
-      // ---- FOOTER ----
-      ImGui::Spacing();
-      ImGui::Separator();
-      const auto pending = reg.GetRestartPending();
-      if (!pending.empty()) {
-        ImGui::TextColored(
-            ImVec4(1.0f, 0.85f, 0.25f, 1.0f),
-            "* Restart required for resolution scale changes to take effect.");
-      }
+        if (ImGui::Button("Save Settings")) {
+          auto res = reg.Save(GetConfigPath());
+          status_msg_ = res ? "Settings saved to deadblock.toml"
+                            : "Failed to save settings";
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Toggle FPS HUD [F2]")) {
+          ui_.ToggleOverlay("db_fps");
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Restart Game")) {
+          (void)reg.Save(GetConfigPath());
+          app_.RequestRestart();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Close [F1]")) {
+          open = false;
+        }
 
-      if (ImGui::Button("Save Settings")) {
-        auto res = reg.Save(GetConfigPath());
-        status_msg_ = res ? "Settings saved to deadblock.toml"
-                          : "Failed to save settings";
+        if (!status_msg_.empty()) {
+          ImGui::TextColored(ImVec4(0.4f, 0.95f, 0.5f, 1.0f), "%s",
+                             status_msg_.c_str());
+        }
       }
-      ImGui::SameLine();
-      if (ImGui::Button("Toggle FPS HUD [F2]")) {
-        ui_.ToggleOverlay("db_fps");
-      }
-      ImGui::SameLine();
-      if (ImGui::Button("Restart Game")) {
-        (void)reg.Save(GetConfigPath());
-        app_.RequestRestart();
-      }
-      ImGui::SameLine();
-      if (ImGui::Button("Close [F1]")) {
-        open = false;
-      }
-
-      if (!status_msg_.empty()) {
-        ImGui::TextColored(ImVec4(0.4f, 0.95f, 0.5f, 1.0f), "%s",
-                           status_msg_.c_str());
-      }
+      ImGui::End();
+      return open;
     }
-    ImGui::End();
-    return open;
-  }
 
-private:
-  rex::ui::IUISystem &ui_;
-  rex::app::TitleApp &app_;
-  std::string status_msg_;
-  char server_host_[128] = "zephyr.proxy.rlwy.net";
-  int server_port_ = 30631;
-  char player_name_[32] = "Player";
-  char join_code_[16] = "";
-};
+  private:
+    rex::ui::IUISystem &ui_;
+    rex::app::TitleApp &app_;
+    std::string status_msg_;
+    char server_host_[128] = "zephyr.proxy.rlwy.net";
+    int server_port_ = 30631;
+    char player_name_[32] = "Player";
+    char join_code_[16] = "";
+  };
 
-// ---- F4 SHORTCUT OVERLAY (OPENS SETTINGS DIRECTLY TO ONLINE CO-OP TAB) ----
-class OnlineShortcutOverlay final : public rex::ui::DialogBase {
-public:
-  explicit OnlineShortcutOverlay(rex::ui::IUISystem &ui) : ui_(ui) {}
+  // ---- F4 SHORTCUT OVERLAY (OPENS SETTINGS DIRECTLY TO ONLINE CO-OP TAB) ----
+  class OnlineShortcutOverlay final : public rex::ui::DialogBase {
+  public:
+    explicit OnlineShortcutOverlay(rex::ui::IUISystem &ui) : ui_(ui) {}
 
-  bool OnToggle() override {
-    g_open_online_tab = true;
-    ui_.ShowOverlay("db_settings", true);
-    return true;
-  }
+    bool OnToggle() override {
+      g_open_online_tab = true;
+      ui_.ShowOverlay("db_settings", true);
+      return true;
+    }
 
-  bool Draw(ImGuiIO &) override { return false; }
+    bool Draw(ImGuiIO &) override { return false; }
 
-private:
-  rex::ui::IUISystem &ui_;
-};
+  private:
+    rex::ui::IUISystem &ui_;
+  };
 
-// ---- F3 SHORTCUT OVERLAY (OPENS SETTINGS DIRECTLY TO CHEATS TAB) ----
-class CheatsShortcutOverlay final : public rex::ui::DialogBase {
-public:
-  explicit CheatsShortcutOverlay(rex::ui::IUISystem &ui) : ui_(ui) {}
+  // ---- F3 SHORTCUT OVERLAY (OPENS SETTINGS DIRECTLY TO CHEATS TAB) ----
+  class CheatsShortcutOverlay final : public rex::ui::DialogBase {
+  public:
+    explicit CheatsShortcutOverlay(rex::ui::IUISystem &ui) : ui_(ui) {}
 
-  bool OnToggle() override {
-    g_open_cheats_tab = true;
-    ui_.ShowOverlay("db_settings", true);
-    return true;
-  }
+    bool OnToggle() override {
+      g_open_cheats_tab = true;
+      ui_.ShowOverlay("db_settings", true);
+      return true;
+    }
 
-  bool Draw(ImGuiIO &) override { return false; }
+    bool Draw(ImGuiIO &) override { return false; }
 
-private:
-  rex::ui::IUISystem &ui_;
-};
+  private:
+    rex::ui::IUISystem &ui_;
+  };
 
 } // namespace
 

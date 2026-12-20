@@ -218,6 +218,9 @@ bool CaptureWindowToJpeg(HWND hwnd, std::vector<uint8_t>& out_jpeg, int& out_w, 
 
 bool DecodeJpegToRgba(const uint8_t* jpeg_data, size_t jpeg_size, int& out_w, int& out_h,
                       std::vector<uint8_t>& out_rgba) {
+  if (!jpeg_data || jpeg_size < 4 || jpeg_data[0] != 0xFF || jpeg_data[1] != 0xD8) {
+    return false;
+  }
   HGLOBAL hglob = GlobalAlloc(GMEM_MOVEABLE, jpeg_size);
   if (!hglob) return false;
   if (void* dst = GlobalLock(hglob)) {
@@ -880,6 +883,7 @@ void NetplayManager::PumpGuestInput(const rex::hid::PadState& local_pad) {
 }
 
 void NetplayManager::NetworkThreadLoop(uintptr_t sock_handle) {
+  const HRESULT hr_com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   SOCKET s = static_cast<SOCKET>(sock_handle);
   while (!stop_flag_.load()) {
     uint8_t hdr[4]{};
@@ -965,9 +969,13 @@ void NetplayManager::NetworkThreadLoop(uintptr_t sock_handle) {
     for (auto& slot : remote_slots_) slot = {};
     pad_revision_.fetch_add(1);
   }
+  if (SUCCEEDED(hr_com)) {
+    CoUninitialize();
+  }
 }
 
 void NetplayManager::CaptureThreadLoop() {
+  const HRESULT hr_com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
   std::vector<uint8_t> jpeg;
   std::vector<uint8_t> packet_buf;
   while (!stop_flag_.load()) {
@@ -997,6 +1005,9 @@ void NetplayManager::CaptureThreadLoop() {
       std::memcpy(packet_buf.data() + 4, jpeg.data(), jpeg.size());
       (void)SendPacket(kMsgVideoFrame, packet_buf.data(), packet_buf.size());
     }
+  }
+  if (SUCCEEDED(hr_com)) {
+    CoUninitialize();
   }
 }
 
