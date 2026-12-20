@@ -1376,8 +1376,9 @@ protected:
                            "gpu.anisotropic_override", "5");
     (void)settings.SetText(rex::SettingLayer::kTitle, "ui.title",
                            "Dead Block PC");
-    // Unbind ReXGlue's built-in F3 debug overlay so F3 opens our Cheats menu.
+    // Unbind ReXGlue's built-in F3 debug & F4 raw settings overlays so F3/F4 open our menus.
     (void)settings.SetText(rex::SettingLayer::kTitle, "ui.bind.debug", "");
+    (void)settings.SetText(rex::SettingLayer::kTitle, "ui.bind.settings", "");
     return rex::Ok();
   }
 
