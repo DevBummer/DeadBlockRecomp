@@ -40,6 +40,12 @@ A native Windows x64 PC port of **Dead Block** (Xbox 360 / XBLA, Title ID `58410
 - **Persistent Config:** all settings save to `deadblock.toml` right next to `deadblock.exe`.
 - **Live FPS Counter HUD (`F2`):** toggleable top-left FPS, frame-time (`ms`), and speed indicator.
 
+### Built-In Online Co-Op (`F4`) & Relay Server (`server/`)
+- **2–4 Player Online Co-Op** built directly into `deadblock.exe` — no external tools required!
+- **Host Room:** Press **`F4`** (or `F1` → **Online Co-Op**), enter your relay server address, and click **Host Online Room** to get a 6-character Room Code. Connected friends appear automatically as native Xbox 360 virtual controllers (**Player 2, 3, and 4**) via a compiled-in ReXGlue `IInputDriver` (`rexhid-netplay`), while gameplay video streams to all guests.
+- **Join Room:** Press **`F4`**, enter the Room Code (or pick from **Public Rooms**), and click **Join Room** — your controller streams at 60 Hz to the host while the live game displays full-screen in your window.
+- **Zero-Dependency Relay Server (`server/deadblock_server.py`):** Includes a pure Python 3.10+ asyncio relay server + `Dockerfile` so anyone can host a server locally (`python server/deadblock_server.py`) or deploy it to any VPS / Docker host.
+
 ### Recomp Launcher & Standalone First-Time Setup
 - **Recomp Launcher Ready (`recomplauncher.json`):** supports Easy Setup (`--prepare-game` / `--prepare-dlc`), Title ID `58410B48` verification, automatic STFS extraction, and Recomp Launcher Graphics/Display/Audio settings.
 - **Standalone First-Time Setup Launcher UI:** if launched without Recomp Launcher and no game files are present yet, opens a custom **Dead Block PC — First-Time Setup** launcher featuring the Dead Block logo/cover art background and large, crisp Segoe UI typography with native Windows file/folder pickers for the base game and optional DLC.
@@ -60,9 +66,10 @@ A native Windows x64 PC port of **Dead Block** (Xbox 360 / XBLA, Title ID `58410
 3. Select your Xbox 360 XBLA file (or extracted folder) and optional DLC package, then click **Launch Dead Block PC**.
 
 ## Controls & Hotkeys
-- **`F1`** — Open / Close PC Settings & Cheats Menu
+- **`F1`** — Open / Close PC Settings, Cheats & Online Co-Op Menu
 - **`F2`** — Toggle FPS Counter HUD
 - **`F3`** — Jump straight to Cheats Tab
+- **`F4`** — Jump straight to Online Co-Op Tab
 - Standard Xbox / XInput / SDL3 controllers work automatically.
 
 ---

@@ -20,6 +20,7 @@
 #include <rex/filesystem/file_system_factory.h>
 #include <rex/filesystem/stfs.h>
 #include <rex/gpu/graphics_system.h>
+#include <rex/hid/input_system.h>
 #include <rex/input_keys.h>
 #include <rex/kernel/guest_memory.h>
 #include <rex/memory/endian.h>
@@ -30,6 +31,7 @@
 
 #include "deadblock_bg.h"
 #include "generated/default/deadblock_init.h"
+#include "netplay.h"
 
 namespace {
 
@@ -380,6 +382,7 @@ struct CheatTrainerState {
 CheatTrainerState g_cheats;
 rex::app::TitleApp *g_app = nullptr;
 bool g_open_cheats_tab = false;
+bool g_open_online_tab = false;
 
 // ---- FIRST-RUN STANDALONE SETUP LAUNCHER UI ----
 class FirstRunSetupDialog final : public rex::ui::DialogBase {
@@ -557,18 +560,73 @@ private:
   std::string status_;
 };
 
-// ---- BACKGROUND CHEAT FREEZE TICKER (ALWAYS ACTIVE) ----
+// ---- BACKGROUND CHEAT FREEZE & NETPLAY TICKER (ALWAYS ACTIVE) ----
 class CheatFreezeTicker final : public rex::ui::DialogBase {
 public:
   explicit CheatFreezeTicker(rex::app::TitleApp &app) : app_(app) {}
 
-  bool Draw(ImGuiIO &) override {
+  ~CheatFreezeTicker() override { DestroyStreamTexture(); }
+
+  bool Draw(ImGuiIO &io) override {
     g_cheats.ApplyFrozen(app_);
+
+    auto &net = deadblock::NetplayManager::Instance();
+    if (net.GetRole() == deadblock::NetplayRole::kGuest) {
+      if (auto *hid = REX_INPUT()) {
+        if (auto reading = hid->GetState(0)) {
+          net.PumpGuestInput(reading->state);
+        }
+      }
+      deadblock::DecodedVideoFrame frame;
+      if (net.CopyLatestVideoFrame(frame, last_frame_seq_)) {
+        UpdateStreamTexture(frame);
+      }
+      if (stream_tex_) {
+        ImGui::GetBackgroundDrawList()->AddImage(
+            stream_tex_->GetTexRef(), ImVec2(0.0f, 0.0f),
+            ImVec2(io.DisplaySize.x, io.DisplaySize.y));
+      }
+    } else if (stream_tex_) {
+      DestroyStreamTexture();
+    }
     return true;
   }
 
 private:
+  void UpdateStreamTexture(const deadblock::DecodedVideoFrame &frame) {
+    if (frame.width <= 0 || frame.height <= 0 ||
+        frame.rgba.size() <
+            static_cast<size_t>(frame.width) * frame.height * 4) {
+      return;
+    }
+    if (!stream_tex_ || stream_tex_->Width != frame.width ||
+        stream_tex_->Height != frame.height) {
+      DestroyStreamTexture();
+      stream_tex_ = IM_NEW(ImTextureData)();
+      stream_tex_->Create(ImTextureFormat_RGBA32, frame.width, frame.height);
+      stream_tex_->UseColors = true;
+      std::memcpy(stream_tex_->Pixels, frame.rgba.data(),
+                  static_cast<size_t>(frame.width) * frame.height * 4);
+      ImGui::RegisterUserTexture(stream_tex_);
+    } else {
+      std::memcpy(stream_tex_->Pixels, frame.rgba.data(),
+                  static_cast<size_t>(frame.width) * frame.height * 4);
+      stream_tex_->SetStatus(ImTextureStatus_WantUpdates);
+    }
+  }
+
+  void DestroyStreamTexture() {
+    if (!stream_tex_)
+      return;
+    ImGui::UnregisterUserTexture(stream_tex_);
+    IM_DELETE(stream_tex_);
+    stream_tex_ = nullptr;
+    last_frame_seq_ = 0;
+  }
+
   rex::app::TitleApp &app_;
+  ImTextureData *stream_tex_ = nullptr;
+  uint64_t last_frame_seq_ = 0;
 };
 
 // ---- LIVE FPS HUD OVERLAY (F2) ----
@@ -588,13 +646,19 @@ public:
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
         ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs;
     if (ImGui::Begin("##DeadBlockFPS", nullptr, kFlags)) {
+      const auto net_role = deadblock::NetplayManager::Instance().GetRole();
+      const char *net_tag = "";
+      if (net_role == deadblock::NetplayRole::kHost)
+        net_tag = "  |  ONLINE HOST";
+      else if (net_role == deadblock::NetplayRole::kGuest)
+        net_tag = "  |  ONLINE GUEST";
       if (std::abs(speed - 1.0) > 0.02) {
         ImGui::Text(
-            "%.1f FPS (%.1f ms)  |  %.2fx Speed  |  F1: Settings  F3: Cheats",
-            stats.fps, stats.frame_time_ms, speed);
+            "%.1f FPS (%.1f ms)  |  %.2fx%s  |  F1:Menu F3:Cheats F4:Online",
+            stats.fps, stats.frame_time_ms, speed, net_tag);
       } else {
-        ImGui::Text("%.1f FPS (%.1f ms)  |  F1: Settings  F3: Cheats",
-                    stats.fps, stats.frame_time_ms);
+        ImGui::Text("%.1f FPS (%.1f ms)%s  |  F1:Menu F3:Cheats F4:Online",
+                    stats.fps, stats.frame_time_ms, net_tag);
       }
     }
     ImGui::End();
@@ -1006,6 +1070,129 @@ public:
           ImGui::EndTabItem();
         }
 
+        // ---- ONLINE CO-OP TAB (F4 shortcut) ----
+        ImGuiTabItemFlags online_flags = g_open_online_tab
+                                             ? ImGuiTabItemFlags_SetSelected
+                                             : ImGuiTabItemFlags_None;
+        if (ImGui::BeginTabItem("Online Co-Op [F4]", nullptr, online_flags)) {
+          g_open_online_tab = false;
+          auto &net = deadblock::NetplayManager::Instance();
+          const auto role = net.GetRole();
+
+          ImGui::TextWrapped(
+              "Play 2-4 player Online Co-Op via a Dead Block Relay Server "
+              "(run server/deadblock_server.py locally or on any VPS).");
+          ImGui::Spacing();
+
+          ImGui::SetNextItemWidth(220.0f);
+          ImGui::InputText("Server IP / Host", server_host_,
+                           sizeof(server_host_));
+          ImGui::SameLine();
+          ImGui::SetNextItemWidth(90.0f);
+          ImGui::InputInt("Port", &server_port_, 0);
+          if (server_port_ < 1)
+            server_port_ = 1;
+          if (server_port_ > 65535)
+            server_port_ = 65535;
+
+          ImGui::SetNextItemWidth(220.0f);
+          ImGui::InputText("Player Name", player_name_, sizeof(player_name_));
+          ImGui::Spacing();
+          ImGui::Separator();
+          ImGui::Spacing();
+
+          if (role == deadblock::NetplayRole::kOffline) {
+            if (ImGui::Button("Host Online Room", ImVec2(200.0f, 38.0f))) {
+              net.HostRoom(server_host_, static_cast<uint16_t>(server_port_),
+                           player_name_);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Refresh Public Rooms", ImVec2(210.0f, 38.0f))) {
+              net.RefreshRooms(server_host_,
+                               static_cast<uint16_t>(server_port_));
+            }
+
+            ImGui::Spacing();
+            ImGui::SetNextItemWidth(160.0f);
+            ImGui::InputText("Room Code", join_code_, sizeof(join_code_),
+                             ImGuiInputTextFlags_CharsUppercase);
+            ImGui::SameLine();
+            if (ImGui::Button("Join Room", ImVec2(130.0f, 0.0f))) {
+              net.JoinRoom(server_host_, static_cast<uint16_t>(server_port_),
+                           join_code_, player_name_);
+            }
+
+            const auto rooms = net.GetPublicRooms();
+            if (!rooms.empty()) {
+              ImGui::Spacing();
+              ImGui::Text("Active Public Rooms (%zu):", rooms.size());
+              ImGui::BeginChild("RoomList", ImVec2(0.0f, 110.0f), true);
+              for (size_t i = 0; i < rooms.size(); ++i) {
+                const auto &rm = rooms[i];
+                ImGui::PushID(2000 + static_cast<int>(i));
+                ImGui::Text("[%s]  %s  (%u/4 players)", rm.code.c_str(),
+                            rm.host_name.c_str(),
+                            static_cast<unsigned>(rm.players));
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Join")) {
+                  net.JoinRoom(server_host_,
+                               static_cast<uint16_t>(server_port_), rm.code,
+                               player_name_);
+                }
+                ImGui::PopID();
+              }
+              ImGui::EndChild();
+            }
+          } else {
+            const std::string code = net.GetRoomCode();
+            if (role == deadblock::NetplayRole::kHost) {
+              ImGui::TextColored(ImVec4(0.4f, 0.95f, 0.5f, 1.0f),
+                                 "HOSTING ROOM:  %s", code.c_str());
+              ImGui::SameLine();
+              if (ImGui::SmallButton("Copy Code")) {
+                ImGui::SetClipboardText(code.c_str());
+                status_msg_ = "Copied room code " + code + " to clipboard!";
+              }
+              ImGui::Spacing();
+              ImGui::Text(
+                  "Connected Players (go to Multiplayer -> Co-Op in-game):");
+              ImGui::BulletText("Player 1: %s (Host)", player_name_);
+              for (int slot = 1; slot <= 3; ++slot) {
+                auto rs = net.GetRemoteSlot(slot);
+                if (rs.connected) {
+                  ImGui::BulletText("Player %d: %s (Virtual Pad Active)",
+                                    slot + 1, rs.name.c_str());
+                } else {
+                  ImGui::TextDisabled("  - Player %d: Waiting...", slot + 1);
+                }
+              }
+            } else if (role == deadblock::NetplayRole::kGuest) {
+              ImGui::TextColored(
+                  ImVec4(0.4f, 0.85f, 1.0f, 1.0f),
+                  "CONNECTED TO ROOM %s AS PLAYER %u", code.c_str(),
+                  static_cast<unsigned>(net.GetMySlot() + 1));
+              ImGui::TextWrapped(
+                  "Close this menu (F1) to view the Host's game stream and "
+                  "play with your controller!");
+            } else {
+              ImGui::Text("Connecting...");
+            }
+
+            ImGui::Spacing();
+            if (ImGui::Button("Disconnect", ImVec2(160.0f, 36.0f))) {
+              net.Disconnect();
+            }
+          }
+
+          const std::string net_status = net.GetStatus();
+          if (!net_status.empty()) {
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.7f, 0.9f, 1.0f, 1.0f), "Status: %s",
+                               net_status.c_str());
+          }
+          ImGui::EndTabItem();
+        }
+
         ImGui::EndTabBar();
       }
 
@@ -1051,6 +1238,27 @@ private:
   rex::ui::IUISystem &ui_;
   rex::app::TitleApp &app_;
   std::string status_msg_;
+  char server_host_[128] = "127.0.0.1";
+  int server_port_ = 27048;
+  char player_name_[32] = "Player";
+  char join_code_[16] = "";
+};
+
+// ---- F4 SHORTCUT OVERLAY (OPENS SETTINGS DIRECTLY TO ONLINE CO-OP TAB) ----
+class OnlineShortcutOverlay final : public rex::ui::DialogBase {
+public:
+  explicit OnlineShortcutOverlay(rex::ui::IUISystem &ui) : ui_(ui) {}
+
+  bool OnToggle() override {
+    g_open_online_tab = true;
+    ui_.ShowOverlay("db_settings", true);
+    return true;
+  }
+
+  bool Draw(ImGuiIO &) override { return false; }
+
+private:
+  rex::ui::IUISystem &ui_;
 };
 
 // ---- F3 SHORTCUT OVERLAY (OPENS SETTINGS DIRECTLY TO CHEATS TAB) ----
@@ -1150,9 +1358,15 @@ protected:
     return 1;
   }
 
+  void OnRegisterModules(std::vector<rex::IModule *> &modules) override {
+    modules.push_back(deadblock::GetNetplayDriverModule());
+  }
+
   rex::Result<void> OnConfigure(rex::SettingsRegistry &settings) override {
     (void)settings.SetText(rex::SettingLayer::kTitle, "kernel.license_mask",
                            "4294967295");
+    (void)settings.SetText(rex::SettingLayer::kTitle, "hid.drivers",
+                           "sdl3,netplay");
     (void)settings.SetText(rex::SettingLayer::kTitle, "gpu.vsync", "false");
     (void)settings.SetText(rex::SettingLayer::kTitle, "gpu.frame_limit",
                            "60.0");
@@ -1190,8 +1404,18 @@ protected:
               return std::make_unique<CheatsShortcutOverlay>(ui);
             },
         },
+        {
+            "db_online",
+            rex::KeyChord{rex::VirtualKey::kF4, rex::KeyModifiers::kNone},
+            [](rex::ui::IUISystem &ui) -> std::unique_ptr<rex::ui::IDialog> {
+              return std::make_unique<OnlineShortcutOverlay>(ui);
+            },
+        },
     };
     if (auto *ui = FindUI()) {
+      if (auto nw = ui->GetNativeWindow()) {
+        deadblock::NetplayManager::Instance().SetGameWindowHandle(nw->window);
+      }
       // Load a larger, crisp Windows UI font for Setup, Settings, Cheats & HUD
       auto &fonts = ui->GetFonts();
       auto &style = ui->GetImGuiStyle();

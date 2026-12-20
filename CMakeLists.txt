@@ -16,7 +16,7 @@ endif ()
 rexglue_project(deadblock OUTPUT_DIR generated/default)
 
 # Host sources. src/main.cpp stays on the executable.
-set(DEADBLOCK_HOST_SOURCES src/deadblock_hooks.cpp)
+set(DEADBLOCK_HOST_SOURCES src/deadblock_hooks.cpp src/netplay.cpp)
 
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.
 add_library(deadblock_common OBJECT ${DEADBLOCK_HOST_SOURCES})
@@ -31,5 +31,6 @@ endif ()
 rexglue_setup_target(deadblock)
 target_link_libraries(deadblock PRIVATE deadblock_common)
 if (WIN32)
+  target_link_libraries(deadblock PRIVATE ws2_32 gdiplus ole32)
   target_link_options(deadblock PRIVATE $<$<CONFIG:Release>:-Wl,/OPT:REF,/OPT:ICF>)
 endif ()
