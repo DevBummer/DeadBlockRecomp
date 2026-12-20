@@ -2,6 +2,8 @@
 
 **Created by [DevBummer](https://github.com/DevBummer)**
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native Windows x64 PC port of **Dead Block** (Xbox 360 / XBLA, Title ID `58410B48`), created via static recompilation with **ReXGlue SDK v0.15.0** — running natively on Windows with **no emulator required**.
 
 > **No copyrighted game files or assets are included.** You must supply your own legally obtained Xbox 360 copy of *Dead Block* (and optionally the *More Dead to Block Map Pack* DLC).
