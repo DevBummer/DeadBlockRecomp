@@ -1026,7 +1026,7 @@ public:
       }
       ImGui::SameLine();
       if (ImGui::Button("Toggle FPS HUD [F2]")) {
-        ui_.ToggleOverlay("fps");
+        ui_.ToggleOverlay("db_fps");
       }
       ImGui::SameLine();
       if (ImGui::Button("Restart Game")) {
@@ -1060,7 +1060,7 @@ public:
 
   bool OnToggle() override {
     g_open_cheats_tab = true;
-    ui_.ShowOverlay("settings", true);
+    ui_.ShowOverlay("db_settings", true);
     return true;
   }
 
@@ -1088,7 +1088,7 @@ public:
 
   void BeginFirstRunSetup(bool &ready_to_launch) {
     if (auto *ui = FindUI()) {
-      ui->ShowOverlay("fps", false);
+      ui->ShowOverlay("db_fps", false);
       ui->AddDialog(
           std::make_unique<FirstRunSetupDialog>(*ui, *this, ready_to_launch));
     }
@@ -1097,7 +1097,7 @@ public:
   void OnSetupComplete() {
     (void)REX_SETTINGS().SetText("title.game_root", GetAssetsDir().string());
     if (auto *ui = FindUI()) {
-      ui->ShowOverlay("fps", true);
+      ui->ShowOverlay("db_fps", true);
     }
   }
 
@@ -1162,27 +1162,29 @@ protected:
                            "gpu.anisotropic_override", "5");
     (void)settings.SetText(rex::SettingLayer::kTitle, "ui.title",
                            "Dead Block PC");
+    // Unbind ReXGlue's built-in F3 debug overlay so F3 opens our Cheats menu.
+    (void)settings.SetText(rex::SettingLayer::kTitle, "ui.bind.debug", "");
     return rex::Ok();
   }
 
   rex::Result<void> OnInit() override {
     static const rex::ui::OverlayConfig kOverlays[] = {
         {
-            "settings",
+            "db_settings",
             rex::KeyChord{rex::VirtualKey::kF1, rex::KeyModifiers::kNone},
             [](rex::ui::IUISystem &ui) -> std::unique_ptr<rex::ui::IDialog> {
               return std::make_unique<SettingsMenuDialog>(ui, *g_app);
             },
         },
         {
-            "fps",
+            "db_fps",
             rex::KeyChord{rex::VirtualKey::kF2, rex::KeyModifiers::kNone},
             [](rex::ui::IUISystem &) -> std::unique_ptr<rex::ui::IDialog> {
               return std::make_unique<FpsOverlay>();
             },
         },
         {
-            "cheats",
+            "db_cheats",
             rex::KeyChord{rex::VirtualKey::kF3, rex::KeyModifiers::kNone},
             [](rex::ui::IUISystem &ui) -> std::unique_ptr<rex::ui::IDialog> {
               return std::make_unique<CheatsShortcutOverlay>(ui);
@@ -1208,9 +1210,12 @@ protected:
         style.FontScaleMain = 1.45f;
       }
 
-      (void)ui->AddOverlays(kOverlays);
+      auto add_res = ui->AddOverlays(kOverlays);
+      if (!add_res) {
+        std::cerr << "AddOverlays failed" << std::endl;
+      }
       ui->AddDialog(std::make_unique<CheatFreezeTicker>(*this));
-      ui->ShowOverlay("fps", true);
+      ui->ShowOverlay("db_fps", true);
     }
     return rex::Ok();
   }
