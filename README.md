@@ -1,6 +1,6 @@
 # Dead Block Recompiled
 
-**Created by [@digimons6321-cloud](https://github.com/digimons6321-cloud)**
+**Created by [bummer](https://github.com/digimons6321-cloud)**
 
 A native Windows x64 PC port of **Dead Block** (Xbox 360 / XBLA, Title ID `58410B48`), created via static recompilation with **ReXGlue SDK v0.15.0** — running natively on Windows with **no emulator required**.
 
@@ -66,6 +66,6 @@ A native Windows x64 PC port of **Dead Block** (Xbox 360 / XBLA, Title ID `58410
 ---
 
 ## Credits
-- **Project Author & Maintainer:** [@digimons6321-cloud](https://github.com/digimons6321-cloud)
+- **Project Author & Maintainer:** [bummer](https://github.com/digimons6321-cloud)
 - **Recompilation Toolkit & Runtime:** [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) (BSD-3-Clause)
 - **Original Game:** *Dead Block* © Candygun Games / Digital Reality
