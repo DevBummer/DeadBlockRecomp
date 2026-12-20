@@ -48,8 +48,9 @@ constexpr uint8_t kMsgListRooms = 0x0B;
 constexpr uint8_t kMsgRoomList = 0x0C;
 
 constexpr uint32_t kMaxPacketSize = 2 * 1024 * 1024;
-constexpr int kStreamWidth = 854;
-constexpr int kStreamHeight = 480;
+// 640x360 = exact 16:9 AND 640*4 = 2560 bytes/row (exact multiple of D3D12 256-byte pitch alignment!)
+constexpr int kStreamWidth = 640;
+constexpr int kStreamHeight = 360;
 
 uint64_t NowMillis() {
   using namespace std::chrono;
@@ -795,37 +796,47 @@ bool NetplayManager::HostRoom(const std::string& server_host, uint16_t port,
 bool NetplayManager::JoinRoom(const std::string& server_host, uint16_t port,
                               const std::string& room_code, const std::string& player_name) {
   Disconnect();
-  if (room_code.size() != 6) {
-    SetStatus("Room code must be 6 characters.");
+  std::string code;
+  for (char c : room_code) {
+    if (std::isalnum(static_cast<unsigned char>(c))) {
+      code.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+    }
+  }
+  if (code.size() != 6) {
+    SetStatus("Room code must be 6 letters/numbers.");
     return false;
   }
   stop_flag_.store(false);
   role_.store(NetplayRole::kConnecting);
-  SetStatus("Joining room " + room_code + "...");
-
-  SOCKET s = ConnectTcp(server_host, port);
-  if (s == INVALID_SOCKET) {
-    role_.store(NetplayRole::kOffline);
-    SetStatus("Could not connect to " + server_host + ":" + std::to_string(port));
-    return false;
-  }
-  {
-    std::lock_guard<std::mutex> lock(send_mutex_);
-    sock_ = static_cast<uintptr_t>(s);
-  }
-  std::string payload = room_code;
-  for (char& c : payload) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-  payload += (player_name.empty() ? "Guest" : player_name);
-  if (!SendPacket(kMsgJoinRoom, payload.data(), payload.size())) {
-    Disconnect();
-    SetStatus("Failed to send Join Room request.");
-    return false;
-  }
+  SetStatus("Joining room " + code + "...");
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    room_code_ = payload.substr(0, 6);
+    room_code_ = code;
   }
-  net_thread_ = std::thread(&NetplayManager::NetworkThreadLoop, this, static_cast<uintptr_t>(s));
+
+  // Connect on the network thread so the UI/D3D12 thread never stalls or times out.
+  const std::string name = player_name.empty() ? "Guest" : player_name;
+  net_thread_ = std::thread([this, server_host, port, code, name]() {
+    SOCKET s = ConnectTcp(server_host, port);
+    if (s == INVALID_SOCKET || stop_flag_.load()) {
+      if (s != INVALID_SOCKET) ::closesocket(s);
+      role_.store(NetplayRole::kOffline);
+      SetStatus("Could not connect to " + server_host + ":" + std::to_string(port));
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(send_mutex_);
+      sock_ = static_cast<uintptr_t>(s);
+    }
+    const std::string payload = code + name;
+    if (!SendPacket(kMsgJoinRoom, payload.data(), payload.size())) {
+      ::closesocket(s);
+      role_.store(NetplayRole::kOffline);
+      SetStatus("Failed to send Join Room request.");
+      return;
+    }
+    NetworkThreadLoop(static_cast<uintptr_t>(s));
+  });
   return true;
 }
 
