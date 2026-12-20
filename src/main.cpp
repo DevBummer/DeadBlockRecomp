@@ -1080,11 +1080,18 @@ public:
           const auto role = net.GetRole();
 
           ImGui::TextWrapped(
-              "Play 2-4 player Online Co-Op! A built-in relay server starts "
-              "automatically on port 27048 (or enter a friend's / VPS IP).");
-          if (net.IsLocalServerRunning()) {
-            ImGui::TextColored(ImVec4(0.4f, 0.95f, 0.5f, 1.0f),
-                               "Built-in Server: Running on port 27048");
+              "Play 2-4 player Online Co-Op worldwide! Connected by default to "
+              "the official Global Relay Server (or switch to Local LAN).");
+          if (ImGui::SmallButton("Use Global Server")) {
+            std::snprintf(server_host_, sizeof(server_host_), "%s",
+                          "zephyr.proxy.rlwy.net");
+            server_port_ = 30631;
+          }
+          ImGui::SameLine();
+          if (ImGui::SmallButton("Use Local LAN Server")) {
+            std::snprintf(server_host_, sizeof(server_host_), "%s",
+                          "127.0.0.1");
+            server_port_ = 27048;
           }
           ImGui::Spacing();
 
@@ -1242,8 +1249,8 @@ private:
   rex::ui::IUISystem &ui_;
   rex::app::TitleApp &app_;
   std::string status_msg_;
-  char server_host_[128] = "127.0.0.1";
-  int server_port_ = 27048;
+  char server_host_[128] = "zephyr.proxy.rlwy.net";
+  int server_port_ = 30631;
   char player_name_[32] = "Player";
   char join_code_[16] = "";
 };
