@@ -19,7 +19,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <map>
 #include <memory>
+#include <random>
 #include <vector>
 
 #include <rex/hid/input_driver.h>
@@ -375,6 +377,234 @@ class NetplayDriverModule final : public rex::Module, public rex::IDriverModule 
   }
 };
 
+// ---- EMBEDDED BUILT-IN RELAY SERVER (AUTO-STARTED ON LAUNCH) ----
+struct EmbeddedClient {
+  SOCKET sock = INVALID_SOCKET;
+  std::mutex send_mtx;
+  std::string name = "Player";
+  std::string room_code;
+  int slot = 0;  // 0 = Host, 1..3 = Guest
+};
+
+struct EmbeddedRoom {
+  std::string code;
+  std::shared_ptr<EmbeddedClient> host;
+  std::string host_name;
+  std::shared_ptr<EmbeddedClient> guests[3];  // slots 1..3
+};
+
+struct EmbeddedServerState {
+  std::mutex mtx;
+  std::map<std::string, EmbeddedRoom> rooms;
+
+  static void SendFrame(const std::shared_ptr<EmbeddedClient>& c, uint8_t type,
+                        const uint8_t* payload, size_t len) {
+    if (!c || c->sock == INVALID_SOCKET) return;
+    std::lock_guard<std::mutex> lock(c->send_mtx);
+    const uint32_t pkt_len = static_cast<uint32_t>(len + 1);
+    uint8_t hdr[5] = {
+        static_cast<uint8_t>((pkt_len >> 24) & 0xFF),
+        static_cast<uint8_t>((pkt_len >> 16) & 0xFF),
+        static_cast<uint8_t>((pkt_len >> 8) & 0xFF),
+        static_cast<uint8_t>(pkt_len & 0xFF),
+        type,
+    };
+    if (!SendAll(c->sock, hdr, 5)) return;
+    if (len > 0) (void)SendAll(c->sock, payload, len);
+  }
+
+  std::string GenerateCode() {
+    static constexpr char kChars[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    static thread_local std::mt19937 rng(
+        static_cast<uint32_t>(NowMillis() ^ reinterpret_cast<uintptr_t>(this)));
+    std::uniform_int_distribution<size_t> dist(0, sizeof(kChars) - 2);
+    for (int attempt = 0; attempt < 100; ++attempt) {
+      std::string code(6, 'A');
+      for (int i = 0; i < 6; ++i) code[i] = kChars[dist(rng)];
+      if (rooms.find(code) == rooms.end()) return code;
+    }
+    return "DB0001";
+  }
+
+  void CleanupClient(const std::shared_ptr<EmbeddedClient>& c) {
+    std::vector<std::shared_ptr<EmbeddedClient>> notify_closed;
+    std::shared_ptr<EmbeddedClient> notify_host;
+    int left_slot = 0;
+    {
+      std::lock_guard<std::mutex> lock(mtx);
+      if (c->room_code.empty()) return;
+      auto it = rooms.find(c->room_code);
+      const int slot = c->slot;
+      c->room_code.clear();
+      c->slot = 0;
+      if (it == rooms.end()) return;
+      if (slot == 0) {
+        for (auto& g : it->second.guests) {
+          if (g) {
+            g->room_code.clear();
+            notify_closed.push_back(g);
+          }
+        }
+        rooms.erase(it);
+      } else if (slot >= 1 && slot <= 3) {
+        if (it->second.guests[slot - 1] == c) {
+          it->second.guests[slot - 1].reset();
+          notify_host = it->second.host;
+          left_slot = slot;
+        }
+      }
+    }
+    for (auto& g : notify_closed) {
+      SendFrame(g, kMsgRoomClosed, nullptr, 0);
+    }
+    if (notify_host && left_slot >= 1) {
+      uint8_t s = static_cast<uint8_t>(left_slot);
+      SendFrame(notify_host, kMsgPlayerLeft, &s, 1);
+    }
+  }
+
+  void HandleClient(std::shared_ptr<EmbeddedClient> c) {
+    while (true) {
+      uint8_t hdr[4]{};
+      if (!RecvAll(c->sock, hdr, 4)) break;
+      const uint32_t pkt_len = (uint32_t(hdr[0]) << 24) | (uint32_t(hdr[1]) << 16) |
+                               (uint32_t(hdr[2]) << 8) | hdr[3];
+      if (pkt_len < 1 || pkt_len > kMaxPacketSize) break;
+      std::vector<uint8_t> body(pkt_len);
+      if (!RecvAll(c->sock, body.data(), pkt_len)) break;
+
+      const uint8_t type = body[0];
+      const uint8_t* payload = body.data() + 1;
+      const size_t plen = pkt_len - 1;
+
+      if (type == kMsgListRooms) {
+        std::vector<uint8_t> out;
+        {
+          std::lock_guard<std::mutex> lock(mtx);
+          const uint16_t count = static_cast<uint16_t>(rooms.size());
+          out.push_back(static_cast<uint8_t>(count >> 8));
+          out.push_back(static_cast<uint8_t>(count & 0xFF));
+          for (const auto& [code, rm] : rooms) {
+            uint8_t players = 1;
+            for (const auto& g : rm.guests) {
+              if (g) ++players;
+            }
+            out.insert(out.end(), code.begin(), code.end());
+            out.push_back(players);
+            const size_t nlen = std::min<size_t>(rm.host_name.size(), 32);
+            out.push_back(static_cast<uint8_t>(nlen));
+            out.insert(out.end(), rm.host_name.begin(), rm.host_name.begin() + nlen);
+          }
+        }
+        SendFrame(c, kMsgRoomList, out.data(), out.size());
+      } else if (type == kMsgHostRoom) {
+        CleanupClient(c);
+        std::string name(reinterpret_cast<const char*>(payload), std::min<size_t>(plen, 32));
+        if (name.empty()) name = "Host";
+        std::string code;
+        {
+          std::lock_guard<std::mutex> lock(mtx);
+          code = GenerateCode();
+          EmbeddedRoom rm;
+          rm.code = code;
+          rm.host = c;
+          rm.host_name = name;
+          rooms[code] = std::move(rm);
+          c->name = name;
+          c->room_code = code;
+          c->slot = 0;
+        }
+        SendFrame(c, kMsgRoomCreated, reinterpret_cast<const uint8_t*>(code.data()), 6);
+      } else if (type == kMsgJoinRoom) {
+        CleanupClient(c);
+        if (plen < 6) {
+          const char* err = "Invalid room code.";
+          SendFrame(c, kMsgError, reinterpret_cast<const uint8_t*>(err), std::strlen(err));
+          continue;
+        }
+        std::string code(reinterpret_cast<const char*>(payload), 6);
+        for (char& ch : code) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        std::string name(reinterpret_cast<const char*>(payload + 6),
+                         std::min<size_t>(plen - 6, 32));
+        if (name.empty()) name = "Guest";
+
+        std::shared_ptr<EmbeddedClient> host_to_notify;
+        int assigned_slot = -1;
+        std::string err_msg;
+        {
+          std::lock_guard<std::mutex> lock(mtx);
+          auto it = rooms.find(code);
+          if (it == rooms.end()) {
+            err_msg = "Room '" + code + "' not found.";
+          } else {
+            for (int i = 0; i < 3; ++i) {
+              if (!it->second.guests[i]) {
+                it->second.guests[i] = c;
+                assigned_slot = i + 1;
+                c->name = name;
+                c->room_code = code;
+                c->slot = assigned_slot;
+                host_to_notify = it->second.host;
+                break;
+              }
+            }
+            if (assigned_slot < 0) err_msg = "Room is full (4/4 players).";
+          }
+        }
+        if (assigned_slot < 0) {
+          SendFrame(c, kMsgError, reinterpret_cast<const uint8_t*>(err_msg.data()), err_msg.size());
+        } else {
+          uint8_t s = static_cast<uint8_t>(assigned_slot);
+          SendFrame(c, kMsgJoinOk, &s, 1);
+          if (host_to_notify) {
+            std::vector<uint8_t> join_pkt;
+            join_pkt.push_back(s);
+            join_pkt.push_back(static_cast<uint8_t>(name.size()));
+            join_pkt.insert(join_pkt.end(), name.begin(), name.end());
+            SendFrame(host_to_notify, kMsgPlayerJoined, join_pkt.data(), join_pkt.size());
+          }
+        }
+      } else if (type == kMsgPadState && plen == 12) {
+        std::shared_ptr<EmbeddedClient> target_host;
+        int slot = 0;
+        {
+          std::lock_guard<std::mutex> lock(mtx);
+          if (!c->room_code.empty() && c->slot >= 1 && c->slot <= 3) {
+            if (auto it = rooms.find(c->room_code); it != rooms.end()) {
+              target_host = it->second.host;
+              slot = c->slot;
+            }
+          }
+        }
+        if (target_host) {
+          uint8_t buf[13];
+          buf[0] = static_cast<uint8_t>(slot);
+          std::memcpy(buf + 1, payload, 12);
+          SendFrame(target_host, kMsgPadState, buf, 13);
+        }
+      } else if (type == kMsgVideoFrame) {
+        std::vector<std::shared_ptr<EmbeddedClient>> targets;
+        {
+          std::lock_guard<std::mutex> lock(mtx);
+          if (!c->room_code.empty() && c->slot == 0) {
+            if (auto it = rooms.find(c->room_code); it != rooms.end()) {
+              for (const auto& g : it->second.guests) {
+                if (g) targets.push_back(g);
+              }
+            }
+          }
+        }
+        for (const auto& g : targets) {
+          SendFrame(g, kMsgVideoFrame, payload, plen);
+        }
+      }
+    }
+    CleanupClient(c);
+    ::closesocket(c->sock);
+    c->sock = INVALID_SOCKET;
+  }
+};
+
 }  // namespace
 
 rex::IModule* GetNetplayDriverModule() {
@@ -389,7 +619,66 @@ NetplayManager& NetplayManager::Instance() {
 
 NetplayManager::NetplayManager() { EnsureWinsockAndGdiplus(); }
 
-NetplayManager::~NetplayManager() { Disconnect(); }
+NetplayManager::~NetplayManager() {
+  Disconnect();
+  StopLocalServer();
+}
+
+void NetplayManager::EnsureLocalServerRunning(uint16_t port) {
+  if (local_server_running_.load()) return;
+  EnsureWinsockAndGdiplus();
+
+  SOCKET listen_sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (listen_sock == INVALID_SOCKET) return;
+
+  int reuse = 1;
+  ::setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse),
+               sizeof(reuse));
+
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = INADDR_ANY;
+  addr.sin_port = htons(port);
+
+  if (::bind(listen_sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
+      ::listen(listen_sock, SOMAXCONN) != 0) {
+    // Port already in use (e.g. another instance or external server is already running)
+    ::closesocket(listen_sock);
+    return;
+  }
+
+  local_server_stop_.store(false);
+  local_listen_sock_ = static_cast<uintptr_t>(listen_sock);
+  local_server_running_.store(true);
+
+  local_server_thread_ = std::thread([this, listen_sock]() {
+    auto state = std::make_shared<EmbeddedServerState>();
+    while (!local_server_stop_.load()) {
+      SOCKET client_sock = ::accept(listen_sock, nullptr, nullptr);
+      if (client_sock == INVALID_SOCKET) break;
+      int nodelay = 1;
+      ::setsockopt(client_sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay),
+                   sizeof(nodelay));
+      auto client = std::make_shared<EmbeddedClient>();
+      client->sock = client_sock;
+      std::thread([state, client]() { state->HandleClient(client); }).detach();
+    }
+    local_server_running_.store(false);
+  });
+}
+
+void NetplayManager::StopLocalServer() {
+  local_server_stop_.store(true);
+  SOCKET ls = static_cast<SOCKET>(local_listen_sock_);
+  if (ls != INVALID_SOCKET) {
+    ::closesocket(ls);
+    local_listen_sock_ = static_cast<uintptr_t>(INVALID_SOCKET);
+  }
+  if (local_server_thread_.joinable()) {
+    local_server_thread_.join();
+  }
+  local_server_running_.store(false);
+}
 
 void NetplayManager::SetGameWindowHandle(void* hwnd) { game_hwnd_.store(hwnd); }
 
@@ -610,7 +899,7 @@ void NetplayManager::NetworkThreadLoop(uintptr_t sock_handle) {
       {
         std::lock_guard<std::mutex> lock(state_mutex_);
         room_code_ = code;
-        status_ = "Hosting room " + code + " — share this code with friends!";
+        status_ = "Hosting room " + code + " â€” share this code with friends!";
       }
       role_.store(NetplayRole::kHost);
       my_slot_.store(0);

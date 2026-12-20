@@ -49,6 +49,12 @@ class NetplayManager {
 
   void SetGameWindowHandle(void* hwnd);
 
+  // Automatically starts a built-in Winsock2 relay server on 0.0.0.0:<port> (no Python needed).
+  // Safe to call if another instance is already listening on the port.
+  void EnsureLocalServerRunning(uint16_t port = 27048);
+  void StopLocalServer();
+  bool IsLocalServerRunning() const { return local_server_running_.load(); }
+
   bool HostRoom(const std::string& server_host, uint16_t port, const std::string& player_name);
   bool JoinRoom(const std::string& server_host, uint16_t port, const std::string& room_code,
                 const std::string& player_name);
@@ -99,6 +105,11 @@ class NetplayManager {
   std::thread net_thread_;
   std::thread capture_thread_;
   uint64_t last_input_send_ms_ = 0;
+
+  std::atomic<bool> local_server_running_{false};
+  std::atomic<bool> local_server_stop_{false};
+  uintptr_t local_listen_sock_ = static_cast<uintptr_t>(~0ULL);
+  std::thread local_server_thread_;
 };
 
 // Compiled-in ReXGlue input driver module that exposes connected remote guests as Xbox 360 pads.

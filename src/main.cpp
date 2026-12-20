@@ -1080,8 +1080,12 @@ public:
           const auto role = net.GetRole();
 
           ImGui::TextWrapped(
-              "Play 2-4 player Online Co-Op via a Dead Block Relay Server "
-              "(run server/deadblock_server.py locally or on any VPS).");
+              "Play 2-4 player Online Co-Op! A built-in relay server starts "
+              "automatically on port 27048 (or enter a friend's / VPS IP).");
+          if (net.IsLocalServerRunning()) {
+            ImGui::TextColored(ImVec4(0.4f, 0.95f, 0.5f, 1.0f),
+                               "Built-in Server: Running on port 27048");
+          }
           ImGui::Spacing();
 
           ImGui::SetNextItemWidth(220.0f);
@@ -1167,10 +1171,10 @@ public:
                 }
               }
             } else if (role == deadblock::NetplayRole::kGuest) {
-              ImGui::TextColored(
-                  ImVec4(0.4f, 0.85f, 1.0f, 1.0f),
-                  "CONNECTED TO ROOM %s AS PLAYER %u", code.c_str(),
-                  static_cast<unsigned>(net.GetMySlot() + 1));
+              ImGui::TextColored(ImVec4(0.4f, 0.85f, 1.0f, 1.0f),
+                                 "CONNECTED TO ROOM %s AS PLAYER %u",
+                                 code.c_str(),
+                                 static_cast<unsigned>(net.GetMySlot() + 1));
               ImGui::TextWrapped(
                   "Close this menu (F1) to view the Host's game stream and "
                   "play with your controller!");
@@ -1376,7 +1380,8 @@ protected:
                            "gpu.anisotropic_override", "5");
     (void)settings.SetText(rex::SettingLayer::kTitle, "ui.title",
                            "Dead Block PC");
-    // Unbind ReXGlue's built-in F3 debug & F4 raw settings overlays so F3/F4 open our menus.
+    // Unbind ReXGlue's built-in F3 debug & F4 raw settings overlays so F3/F4
+    // open our menus.
     (void)settings.SetText(rex::SettingLayer::kTitle, "ui.bind.debug", "");
     (void)settings.SetText(rex::SettingLayer::kTitle, "ui.bind.settings", "");
     return rex::Ok();
@@ -1417,6 +1422,8 @@ protected:
       if (auto nw = ui->GetNativeWindow()) {
         deadblock::NetplayManager::Instance().SetGameWindowHandle(nw->window);
       }
+      // Auto-start the built-in Online Co-Op relay server on port 27048.
+      deadblock::NetplayManager::Instance().EnsureLocalServerRunning(27048);
       // Load a larger, crisp Windows UI font for Setup, Settings, Cheats & HUD
       auto &fonts = ui->GetFonts();
       auto &style = ui->GetImGuiStyle();
@@ -1443,6 +1450,12 @@ protected:
       ui->ShowOverlay("db_fps", true);
     }
     return rex::Ok();
+  }
+
+  void OnShutdown() override {
+    auto &net = deadblock::NetplayManager::Instance();
+    net.Disconnect();
+    net.StopLocalServer();
   }
 
   void OnTitleExit(rex::kernel::TitleExitReason) override { RequestShutdown(); }
